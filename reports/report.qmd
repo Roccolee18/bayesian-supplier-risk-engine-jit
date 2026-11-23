@@ -58,21 +58,21 @@ This project aims to help senior managers of a manufacturing plant take preventa
 - The final model that will be selected to power the PowerBI dashboard is the model that has the best CRPS score. If performance gain between 2 models are close, the simplest model will be chosen
 
 - Clustering will be done based on supplier features, such as late rate, mean late delay and delay spread.
-- Each cluster is only fit inside its training window to prevent leakage, and metrics will be derived from walk-forward folds plus a final held-out testing period.
+- Clustering is only fit on each fold's training window, and metrics will be derived from walk-forward folds plus a final held-out testing period.
 
 - Candidate clustering algorithms that will be tested are: 
     - K-means clustering as a baseline
     - Gaussian Mixture Models as cluster probabilities fit better in a Bayesian pipeline
     - Hierarchical clustering to check that the clustering structure holds up
 
-- The number of clusters will be chosen based on peaks on a Silhouette score , BIC plus a bootstrap stability check
+- The number of clusters will be chosen based on peaks on a Silhouette score , minimal BIC plus a bootstrap stability check
 
 ## Results
 
 ### Clustering Results
-The results from the `build_folds.ipynb` notebook all support a 4-cluster structure within the data. 
+The results from the `build_folds.ipynb` notebook mostly support a 4-cluster structure within the data. 
 
-While most algorithms across the 4 folds and the holdout set point to this conclusion, hierarchical and k-means clustering found a 3-cluster structure within the first 2 folds. However, folds 3 and 4 for both of the algorithms reverted back to the majority conclusion of a 4-cluster structure. The `true_ari` score for fold 2 further point to this result being unreliable, as a significantly lower score was observed for this fold between the two algorithms.
+While most algorithms across the 4 folds and the holdout set point to this conclusion, hierarchical and k-means clustering found a 3-cluster structure within the first 2 folds. However, folds 3 and 4 for both of the algorithms reverted back to the majority conclusion of a 4-cluster structure. The `true_ari` score for fold 2 further points to this result being unreliable, as a significantly lower score was observed for this fold between the two algorithms.
 
 Below is a table summarising the key characteristics of each cluster, ordered by supplier membership:
 
@@ -83,14 +83,17 @@ Below is a table summarising the key characteristics of each cluster, ordered by
 | C3 | 76 | 0.211 | 0.869 |
 | NEW | 8 | 0.124 | 0.594 |
 
-C1 having the largest population of suppliers and the lowest mean delay hours makes sense, as most suppliers should be able to make the majority of their shipments on time, with occasional minor delays. C2 presents an interesting case, as it shows that the second largest population of suppliers are ones with the highest late rates and longest mean delay hours. C3 seems to be middle-of-the-road suppliers who provide late delivers some of the time but not by much. Finally, the NEW cluster is assigned to suppliers who started supplying parts mid-year. This cluster's results should be taken carefully as they won't have as much data as others, and each individual delay pulls the mean delay hours metric a lot more due to the smaller sample size.
+- C1 having the largest population of suppliers and the lowest mean delay hours makes sense, as most suppliers should be able to make the majority of their shipments on time, with occasional minor delays. 
+- C2 presents an interesting case, as it shows that the second largest population of suppliers are ones with the highest late rates and longest mean delay hours. 
+- C3 seems to be suppliers who are late just as often as C2, but with a much lower mean delay. 
+- Finally, the NEW cluster is assigned to suppliers who started supplying parts mid-year. This cluster's results should be taken carefully as they won't have as much data as others, and each individual delay pulls the mean delay hours metric a lot more due to the smaller sample size.
 
 With these results, each cluster can be labeled as the following:
 
 | Cluster | Label |
 | :--: | :--: |
 | C1 | Reliable Suppliers |
-| C2 | Inconsistant Suppliers |
+| C2 | Inconsistent Suppliers |
 | C3 | Average Suppliers | 
 | NEW | New Suppliers |
 
@@ -99,7 +102,7 @@ Below is a tabular summary of the primary metric (CRPS) across all models and fo
 
 ```{python}
 #| label: tbl-crps
-#| tbl-cap: "Mean CRPS across the four CV folds (hours; lower is better)."
+#| tbl-cap: "CRPS gap to naive, hours (negative = better than naive)"
 #| echo: false
 from pathlib import Path
 
@@ -118,15 +121,15 @@ crps = pd.concat(
 
 Markdown(crps.round(4).to_markdown())
 ```
-After examining the results across each fold per scenario, it can be concluded that supplier clusters do not improve delay and shortage forecasts beyond hierarchical pooling. Adding clusters changed CRPS by about 0.1% when true clusters existed, made forecasts consistently worse when suppliers drifted between clusters (+0.3%, all 4 folds), and hurt new suppliers that joined mid-year. Partial pooling also added little performance (≤0.25%).
+After examining the results across each fold per scenario, it can be concluded that supplier clusters do not improve delay and shortage forecasts beyond hierarchical pooling. Adding clusters changes CRPS within ±0.3% with no consistent direction when true clusters existed, made forecasts consistently worse when suppliers drifted between clusters (+0.3%, all 4 folds), and hurt new suppliers that joined mid-year. The negative effect of clustering on new suppliers can be seen in the 7% worse performance of Model 2 (Non-Hierarchical Bayes **with** Supplier Clustering) versus Model 1 (Non-Heirarchical Bayes **without** Supplier Clustering) in both scenarios where underlying clusters exist. Partial pooling also added little performance (≤0.25%).
 
-Another key finding is that the models only beat a naive baseline when supplier behaviour drifts. With stable suppliers and long histories, replaying each supplier’s past delays was as accurate as any model. Under drift, every model beat it in all 4 folds (about 2% CRPS, growing to 2.4% by the last fold), removed the baseline’s tendency to under-predict lateness, and improved shortage flagging (precision@10 from 0.375 to 0.41). The gain comes from recent-window features rather than model structure, and the simplest model (model 1) captured nearly all of it at a fraction of the training time of the hierarchical models. Therefore, this will be the model that advances to holdout testing.
+Another key finding is that the models only beat a naive baseline when supplier behaviour drifts. With stable suppliers and long histories (with or without underlying supplier clusters), replaying each supplier’s past delays was as accurate as any model. Under drift, every model beat it in all 4 folds (about 2% CRPS, growing to 2.4% by the last fold), reduced the baseline’s tendency to under-predict lateness, and improved shortage flagging (precision@10 from 0.375 to 0.41). The gain comes from recent-window features rather than model structure, and the simplest model (model 1) captured nearly all of it at a fraction of the training time of the hierarchical models. Therefore, this will be the model that advances to holdout testing.
 
 An anomaly of 7 divergences was detected when training fold 2 of model 4 in the `no_clusters` scenario, while every other fit had no divergences detected. 
 
 ### Evaluation Results (Drift Features)
 
-After reaching the conclusion that supplier clustering does not add predictive qualities to Bayesian models for predicting shortages, I decided to investigate further to see where improvements can be made. After brainstorming with Claude, I decided to proceed by running diagnostics on the current models to idenfity the biggest gaps in performance between folds and scenarios. A step-by-step breakdown of the diagnostic script can be found in `notebooks/diagnsotics.ipynb`.
+After reaching the conclusion that supplier clustering does not add predictive qualities to Bayesian models for predicting delay CRPS, I decided to investigate further to see where improvements can be made. After brainstorming with Claude, I decided to proceed by running diagnostics on the current models to identify the biggest gaps in performance between folds and scenarios. A step-by-step breakdown of the diagnostic script can be found in `notebooks/diagnostics.ipynb`.
 In summary, the largest gap identified is that, under drifting supplier clusters, the model's advantage over naive is concentrated in suppliers whose behaviour is changing. This makes sense as once a supplier's cluster drifts, the calculated features would take this new information into future predictions, versus the naive model which simply recycles previous predictions.
 
 Following this line of thinking, 3 new features were engineered. These features assign an exponential weight to each shipment that halves every 14 days to put a bias on recent data in an attempt to allow the model to react faster to supplier cluster drift.
@@ -189,7 +192,8 @@ Markdown(table.to_markdown(index=False, disable_numparse=True,
 As seen from @tbl-feature-sets, the largest gain from the new feature set can be seen in Model 4 under Drift (-0.0014 CRPS), and the best model under drift is Model 3.
 Unfortunately, a decrease of -0.0014 in CRPS is within the noise threshold defined before the models were evaluated, so the largest gain bought by the drift features will be considered noise.
 
-While minor improvements can be seen across several other folds, their signal doesnt presist across multiple folds, so I would consider them as noise.
+While minor improvements can be seen across several other folds, their signal doesn't presist across multiple folds, so I would consider them as noise. 
+Therefore, **the final models will use the v1 feature set** 
 
 ### Holdout Results
 Since model 1 captures nearly all accuracy gains from recent-window feature calculation and being much faster to fit, I will be proceeding with holdout testing using this model versus the naive baseline to validate this conditional finding. The results are shown below:
