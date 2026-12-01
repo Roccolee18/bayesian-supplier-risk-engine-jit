@@ -198,9 +198,39 @@ Therefore, **the final models will use the v1 feature set**
 ### Holdout Results
 Since model 1 captures nearly all accuracy gains from recent-window feature calculation and being much faster to fit, I will be proceeding with holdout testing using this model versus the naive baseline to validate this conditional finding. The results are shown below:
 
+```{python}
+#| label: tbl-holdout-model1
+#| tbl-cap: "Holdout performance (months 10–12), naive baseline vs. Model 1. Change = Model 1 − naive; negative is better for all three metrics. Brier score and log loss are for the probability that a shipment is late."
+#| echo: false
+from pathlib import Path
+
+import pandas as pd
+from IPython.display import Markdown
+
+RESULTS = Path("..") / "results"          # report.qmd lives in reports/
+SCENARIOS = {"clusters": "Clusters", "no_clusters": "No clusters", "drift": "Drift"}
+METRICS = {"crps": "CRPS (hours)", "brier_late": "Brier (late)", "log_loss_late": "Log loss (late)"}
+
+rows = []
+for key, name in SCENARIOS.items():
+    m = pd.read_csv(RESULTS / key / "metrics.csv").query("fold_id == 'holdout'").set_index("model")
+    naive, model_1 = m.loc["naive", list(METRICS)], m.loc["model_1", list(METRICS)]
+    change = model_1 - naive
+    rows.append({"Scenario": name, "": "Naive", **{v: f"{naive[k]:.4f}" for k, v in METRICS.items()}})
+    rows.append({"Scenario": "", "": "Model 1", **{v: f"{model_1[k]:.4f}" for k, v in METRICS.items()}})
+    rows.append({"Scenario": "", "": "Change", **{v: f"{change[k]:+.4f} ({100 * change[k] / naive[k]:+.1f}%)"
+                                                   for k, v in METRICS.items()}})
+
+table = pd.DataFrame(rows)
+for old, new in {"-0.0000": "0.0000", "+0.0000": "0.0000", "(-0.0%)": "(0.0%)", "(+0.0%)": "(0.0%)"}.items():
+    table = table.apply(lambda col: col.str.replace(old, new, regex=False))
+
+Markdown(table.to_markdown(
+    index=False, disable_numparse=True, colalign=("left", "left", "right", "right", "right")))
+```
+
 - **<Holdout test results>**
-<!-- - One results table: models x metrics, per scenario, with intervals
-- 1–2 key plots (e.g. calibration, cold-start vs. established suppliers)
+<!-- - 1–2 key plots (e.g. calibration, cold-start vs. established suppliers)
 - What it means in plain language -->
 
 ## From model to decision
