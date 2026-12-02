@@ -231,6 +231,121 @@ Markdown(table.to_markdown(
 The key takeaway from these findings is that only under drift do models consistantly beat naive beyond noise. This is evident under the main  metric defined for this experiment, CRPS, which saw a 1.4% improvement to the Naive model. Other metrics such as Brier and log-loss also support this conclusion, with a 2.6% and 2.7% improvement compared to Naive respectively.
 Based on this conclusion, my recommendation would be to focus on confirming whether the data supports a drift scenario before allocating more time to model improvements.
 
+```{python}
+#| label: fig-gap-to-naive
+#| fig-cap: "CRPS gap between Model 1 and the naive baseline for each CV fold and the holdout (hours; left of zero means Model 1 is better). The grey band marks the ±0.002 noise threshold."
+#| fig-alt: "Dot plot of Model 1 minus naive CRPS by scenario. Drift dots lie far to the left of the noise band. Clusters and no-clusters dots sit on or just right of zero."
+#| echo: false
+from pathlib import Path
+
+import matplotlib.pyplot as plt
+import pandas as pd
+from matplotlib.lines import Line2D
+from matplotlib.patches import Patch
+
+RESULTS = Path("..") / "results"          # report.qmd lives in reports/
+SCENARIOS = {"clusters": "Clusters", "no_clusters": "No clusters", "drift": "Drift"}
+NOISE = 0.002                              # CRPS gap treated as noise (set before evaluation)
+INK, MUTED, BAND = "#1f2328", "#6b7280", "#e5e7eb"
+
+# Gap = Model 1 CRPS - naive CRPS, per CV fold and for the holdout (negative = Model 1 better)
+gaps = pd.DataFrame({
+    key: (lambda m: m["model_1"] - m["naive"])(
+        pd.read_csv(RESULTS / key / "metrics.csv").pivot(index="fold_id", columns="model", values="crps"))
+    for key in SCENARIOS
+})
+
+fig, ax = plt.subplots(figsize=(6.5, 3.3))
+ax.axvspan(-NOISE, NOISE, color=BAND, zorder=0)
+ax.axvline(0, color=MUTED, lw=1, zorder=1)
+
+for y, key in enumerate(SCENARIOS):
+    folds = gaps[key].drop("holdout")
+    ax.scatter(folds, [y] * len(folds), s=55, facecolor="white", edgecolor=MUTED, lw=1.6, zorder=3)
+    ax.scatter(gaps.loc["holdout", key], y, s=75, marker="D", color=INK, edgecolor="white", lw=1, zorder=4)
+
+pad = 0.15 * (gaps.to_numpy().max() - gaps.to_numpy().min())
+ax.set_xlim(min(gaps.min().min(), -NOISE) - pad, max(gaps.max().max(), NOISE) + pad)
+ax.set_yticks(range(len(SCENARIOS)), list(SCENARIOS.values()))
+ax.set_ylim(len(SCENARIOS) - 0.5, -0.5)    # Clusters at the top, Drift at the bottom
+ax.set_xlabel("Model 1 CRPS − naive CRPS (hours)\n← Model 1 better  |  Model 1 worse →", color=INK)
+ax.grid(axis="y", color=BAND, lw=0.8, zorder=0)
+ax.set_axisbelow(True)
+for side in ("top", "right", "left"):
+    ax.spines[side].set_visible(False)
+ax.tick_params(axis="y", length=0)
+
+ax.legend(handles=[
+    Line2D([], [], marker="o", ls="", markerfacecolor="white", markeredgecolor=MUTED, markeredgewidth=1.6,
+           markersize=7, label="CV fold"),
+    Line2D([], [], marker="D", ls="", color=INK, markersize=7, label="Holdout"),
+    Patch(facecolor=BAND, label=f"Noise band (±{NOISE})"),
+], loc="upper center", bbox_to_anchor=(0.5, -0.42), ncol=3, frameon=False)
+
+fig.tight_layout()
+plt.show()
+```
+The plot above(@fig-gap-to-naive) illustrates the the distance between Model 1 and Naive in CRPS per scenario. The grey band represents the noise threshold set before the experiment was ran. Essentially, all points in the band can be considered negligable improvements/regressions between Model 1 and Naive.
+The highlight here is that the Drift scenario is the only one that shows a significant improvement in Model 1 from Naive, and Cluster and No-Cluster scenarios show no improvment from Model 1 and Naive.
+The wider range of values between folds in the Drift scenario can be explained by the built-in variance of supplier cluster drift when the simulated dataset was constructed.
+
+```{python}
+#| label: fig-metrics-by-scenario
+#| fig-cap: "Holdout improvement of Model 1 over the naive baseline by scenario and metric (%). Bars above zero mean Model 1 is better. Only labels of at least 1% are shown."
+#| fig-alt: "Grouped bar chart of Model 1 percent improvement over naive for CRPS, log loss, Brier (late) and Brier (shortage). The drift bars are 1.4 to 2.7 percent above zero in every group. Clusters and no-clusters bars are within half a percent of zero."
+#| echo: false
+from pathlib import Path
+
+import matplotlib.pyplot as plt
+import numpy as np
+import pandas as pd
+
+RESULTS = Path("..") / "results"          # report.qmd lives in reports/
+SCENARIOS = {"clusters": "Clusters", "no_clusters": "No clusters", "drift": "Drift"}
+COLORS = {"clusters": "#0072B2", "no_clusters": "#009E73", "drift": "#D55E00"}   # fixed order, colour-blind safe
+METRICS = {"crps": "CRPS", "log_loss_late": "Log loss\n(late)", "brier_late": "Brier\n(late)",
+           "brier_shortage": "Brier\n(shortage)"}
+HIGHER_IS_BETTER = set()                   # add e.g. "pr_auc_shortage" to METRICS and here to plot it
+LABEL_MIN = 1.0                            # only label bars with at least this % improvement or worsening
+INK, MUTED, GRID = "#1f2328", "#6b7280", "#e5e7eb"
+
+# Improvement over naive (%), oriented so that a bar above zero always means Model 1 is better
+improvement = pd.DataFrame(index=list(METRICS), columns=list(SCENARIOS), dtype=float)
+for key in SCENARIOS:
+    h = pd.read_csv(RESULTS / key / "metrics.csv").query("fold_id == 'holdout'").set_index("model")
+    for metric in METRICS:
+        pct = 100 * (h.loc["model_1", metric] - h.loc["naive", metric]) / h.loc["naive", metric]
+        improvement.loc[metric, key] = pct if metric in HIGHER_IS_BETTER else -pct
+
+fig, ax = plt.subplots(figsize=(6.5, 3.4))
+width = 0.26
+x = np.arange(len(METRICS))
+for i, key in enumerate(SCENARIOS):
+    vals = improvement[key].to_numpy()
+    pos = x + (i - 1) * width
+    ax.bar(pos, vals, width, color=COLORS[key], edgecolor="white", linewidth=1.2, label=SCENARIOS[key], zorder=3)
+    for p, v in zip(pos, vals):
+        if abs(v) >= LABEL_MIN:
+            ax.text(p, v + (0.12 if v > 0 else -0.12), f"{v:+.1f}%", ha="center",
+                    va="bottom" if v > 0 else "top", fontsize=8, color=INK)
+
+ax.axhline(0, color=MUTED, lw=1, zorder=4)
+ax.set_xticks(x, list(METRICS.values()))
+ax.set_ylabel("Improvement over naive (%)\nabove zero = Model 1 better", color=INK)
+lo, hi = improvement.to_numpy().min(), improvement.to_numpy().max()
+ax.set_ylim(min(lo, 0) - 0.8, max(hi, 0) + 0.8)
+ax.grid(axis="y", color=GRID, lw=0.8, zorder=0)
+ax.set_axisbelow(True)
+for side in ("top", "right"):
+    ax.spines[side].set_visible(False)
+ax.tick_params(axis="x", length=0)
+ax.legend(loc="upper center", bbox_to_anchor=(0.5, 1.14), ncol=3, frameon=False)
+
+fig.tight_layout()
+plt.show()
+```
+@fig-metrics-by-scenario highlights the performance gain per scenario, grouped by metric. It can clearly be concluded from this plot that Model 1 out-performs the Naive baseline in every key metric by a significant amount.
+
 - **<Holdout test results>**
 <!-- - 1–2 key plots (e.g. calibration, cold-start vs. established suppliers)-->
 
