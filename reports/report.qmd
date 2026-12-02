@@ -228,10 +228,11 @@ for old, new in {"-0.0000": "0.0000", "+0.0000": "0.0000", "(-0.0%)": "(0.0%)", 
 Markdown(table.to_markdown(
     index=False, disable_numparse=True, colalign=("left", "left", "right", "right", "right")))
 ```
+The key takeaway from these findings is that only under drift do models consistantly beat naive beyond noise. This is evident under the main  metric defined for this experiment, CRPS, which saw a 1.4% improvement to the Naive model. Other metrics such as Brier and log-loss also support this conclusion, with a 2.6% and 2.7% improvement compared to Naive respectively.
+Based on this conclusion, my recommendation would be to focus on confirming whether the data supports a drift scenario before allocating more time to model improvements.
 
 - **<Holdout test results>**
-<!-- - 1–2 key plots (e.g. calibration, cold-start vs. established suppliers)
-- What it means in plain language -->
+<!-- - 1–2 key plots (e.g. calibration, cold-start vs. established suppliers)-->
 
 ## From model to decision
 The output pipeline will be as follows:
