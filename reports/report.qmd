@@ -346,8 +346,6 @@ plt.show()
 ```
 @fig-metrics-by-scenario highlights the performance gain per scenario, grouped by metric. It can clearly be concluded from this plot that Model 1 out-performs the Naive baseline in every key metric by a significant amount.
 
-- **<Holdout test results>**
-<!-- - 1–2 key plots (e.g. calibration, cold-start vs. established suppliers)-->
 
 ## From model to decision
 The output pipeline will be as follows:
