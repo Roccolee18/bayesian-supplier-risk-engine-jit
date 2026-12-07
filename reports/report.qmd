@@ -1,6 +1,6 @@
 ---
 title: "Bayesian Supplier Risk Engine for a JIT Manufacturing Plant"
-format: PDF
+format: html
 ---
 
 ## Problem definition
