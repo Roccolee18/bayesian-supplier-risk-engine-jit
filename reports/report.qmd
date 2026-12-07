@@ -8,10 +8,13 @@ JIT is a form of lean inventory management in manufacturing processes where part
 
 This form of inventory management has many advantages, including storage cost savings, limiting obsolescence and high adaptability to fluctuating demand levels. However, it also faces unique challenges, such as high vulnerability to supply chain disruptions, high administrative and freight costs, and most importantly, a heavy reliance on on-time deliveries from suppliers. "Late deliveries by supplier" are often a key metric in JIT reporting, despite the difficulty of forecasting it.
 
-This project aims to help senior managers of a manufacturing plant take preventative actions to mitigate production impact by showing the predicted delayed delivery rate for each supplier within the next 72 hours.
+This project aims to help senior managers of a manufacturing plant take preventative actions to mitigate production impact by showing the top 10 parts with the highest production impact risk score in a PowerBI dashboard
+
+## Summary of findings
+In short, models only outperform naive under the assumption of drifting supplier clusters. Hence, the next steps should focus on confirming a drifting supplier cluster structure in real data first.
 
 ## Data
-- The dataset for this study will be simulated from a prior distribution of plausible values. 
+- The dataset for this study was simulated from a prior distribution of plausible values. 
 - Each row represents 1 delivery of 1 part from 1 supplier to 1 plant.
 - Key assumptions:
     - The simulated dataset will consist of made-up orders for 1 year of production
@@ -34,12 +37,9 @@ This project aims to help senior managers of a manufacturing plant take preventa
 | supplier_code | Internal supplier code | Identifier | Delay Model |
 | plant | Delivery destination | Identifier | Delay Model |
 | lead_time_days | Planned order-to-deliver time | Feature | Delay Model |
-| sup_late_rate_30d | 30-day trailing average delay | Feature | Delay Model |
+| sup_late_rate_30d | 30-day trailing late rate | Feature | Delay Model |
 | safety_inv | Amount of in-house safety stock | Feature | Prod. Constraint Calculation |
 | usage_per_hour | Part's usage per hour | Feature | Prod. Constraint Calculation |
-| prev_num_pulled_in | Number of times a later invoice had to be pulled in due to empty lineside inventory from past shortages | Feature | Prod. Constraint Calculation |
-| part_shortages_30d | Number of shortages within the previous 30 days | Feature | Prod. Constraint Calculation |
-| avail_in_other_plants | Whether the part is available in other plants | Feature | Prod. Constraint Calculation |
 | delay_hours | Number of hours the shipment was delayed | Target | Delay Model |
 | actual_delivery_datetime | Actual date and time of delivery | Target Source | Delay Model |
 | true_cluster | Supplier's latent cluster from the simulator | Evaluation only | Delay Model |
@@ -55,7 +55,7 @@ This project aims to help senior managers of a manufacturing plant take preventa
 
 - Note: A naive model of each supplier's own past delays in the training window will act a baseline that all 4 models have to beat. Suppliers with fewer than 20 past deliveries use all suppliers’ delays pooled.
 
-- The final model that will be selected to power the PowerBI dashboard is the model that has the best CRPS score. If performance gain between 2 models are close, the simplest model will be chosen
+- The final model that will be selected to power the PowerBI dashboard is the model that has the best Continuous Ranked Probability Score (CRPS). CRPS was chosen to be the primary metric as all models produced in this experiment will produce a predictive posterior which can be compared against a true value. If performance gain between 2 models are close, the simplest model will be chosen
 
 - Clustering will be done based on supplier features, such as late rate, mean late delay and delay spread.
 - Clustering is only fit on each fold's training window, and metrics will be derived from walk-forward folds plus a final held-out testing period.
@@ -65,14 +65,40 @@ This project aims to help senior managers of a manufacturing plant take preventa
     - Gaussian Mixture Models as cluster probabilities fit better in a Bayesian pipeline
     - Hierarchical clustering to check that the clustering structure holds up
 
-- The number of clusters will be chosen based on peaks on a Silhouette score , minimal BIC plus a bootstrap stability check
+- The number of clusters will be chosen based on peaks on agreement between kmeans, gmm and heirarchical clustering algorithms and Silhouette score.
 
 ## Results
 
 ### Clustering Results
 The results from the `build_folds.ipynb` notebook mostly support a 4-cluster structure within the data. 
 
-While most algorithms across the 4 folds and the holdout set point to this conclusion, hierarchical and k-means clustering found a 3-cluster structure within the first 2 folds. However, folds 3 and 4 for both of the algorithms reverted back to the majority conclusion of a 4-cluster structure. The `true_ari` score for fold 2 further points to this result being unreliable, as a significantly lower score was observed for this fold between the two algorithms.
+| Algorithm | k | Silhouette Score |
+| :--: | :--: | :--: |
+| kmeans | 3 | 0.557 |
+| gmm | 4 | 0.513 |
+| hierarchical | 3 | 0.556 |
+
+At the end of training, the three clustering algorithms are split between a 3-cluster and 4-cluster structure in the data, with the 3-cluster structure having a higher Silhouette score.
+
+| Algorithm | fold_id | k | true_ari |
+| :--: | :--: | :--: | :--: |
+| kmeans | fold_1 | 3 | 0.71 |
+| kmeans | fold_2 | 3 | 0.49 |
+| kmeans | fold_3 | 4 | 0.66 |
+| kmeans | fold_4 | 4 | 0.72 |
+| kmeans | holdout | 4 | 0.74 |
+| gmm | fold_1 | 4 | 0.84 |
+| gmm | fold_2 | 4 | 0.60 |
+| gmm | fold_3 | 4 | 0.67 |
+| gmm | fold_4 | 4 | 0.71 |
+| gmm | holdout | 4 | 0.77 |
+| hierarchical | fold_1 | 3 | 0.72 |
+| hierarchical | fold_2 | 3 | 0.49 |
+| hierarchical | fold_3 | 4 | 0.66 |
+| hierarchical | fold_4 | 4 | 0.71 |
+| hierarchical | holdout | 4 | 0.76 |
+
+After completing cross-fold validation, hierarchical and k-means clustering found a 3-cluster structure within the first 2 folds. However, folds 3 and 4 for both of the algorithms reverted back to the majority conclusion of a 4-cluster structure. The `true_ari` score for fold 2 further points to this result being unreliable, as a significantly lower score was observed for this fold between the two algorithms.
 
 Below is a table summarising the key characteristics of each cluster, ordered by supplier membership:
 
@@ -93,8 +119,8 @@ With these results, each cluster can be labeled as the following:
 | Cluster | Label |
 | :--: | :--: |
 | C1 | Reliable Suppliers |
-| C2 | Inconsistent Suppliers |
-| C3 | Average Suppliers | 
+| C2 | Occasional Majorly Delayed Suppliers |
+| C3 | Occasional Minorly Delayed Suppliers | 
 | NEW | New Suppliers |
 
 ### Cross-Validation Results
@@ -102,7 +128,7 @@ Below is a tabular summary of the primary metric (CRPS) across all models and fo
 
 ```{python}
 #| label: tbl-crps
-#| tbl-cap: "CRPS gap to naive, hours (negative = better than naive)"
+#| tbl-cap: "CRPS gap to naive, in hours and as a % of the naive CRPS (negative = better than naive)"
 #| echo: false
 from pathlib import Path
 
@@ -110,20 +136,29 @@ import pandas as pd
 from IPython.display import Markdown
 
 RESULTS = Path("..") / "results"
-SCENARIOS = ["clusters", "no_clusters", "drift"]
+SCENARIOS = {"clusters": "Clusters", "no_clusters": "No clusters", "drift": "Drift"}
 MODELS = ["naive", "model_1", "model_2", "model_3", "model_4"]
 
-crps = pd.concat(
-    {s: pd.read_csv(RESULTS / s / "summary.csv", usecols=["model", "crps_vs_ref"], index_col="model")["crps_vs_ref"]
-     for s in SCENARIOS},
-    axis=1,
-).reindex(MODELS)
+cols = {}
+for key, name in SCENARIOS.items():
+    s = pd.read_csv(RESULTS / key / "summary.csv", usecols=["model", "crps", "crps_vs_ref"], index_col="model")
+    naive_crps = s.loc["naive", "crps"]
+    cols[f"{name}, hours"] = s["crps_vs_ref"]
+    cols[f"{name}, %"] = 100 * s["crps_vs_ref"] / naive_crps
 
-Markdown(crps.round(4).to_markdown())
+crps = pd.DataFrame(cols).reindex(MODELS)
+
+# Format: 4 decimals for hours, 2 for percent; avoid "-0.0000"
+table = crps.copy()
+for col in table.columns:
+    fmt = "{:.2f}" if col.endswith("%") else "{:.4f}"
+    table[col] = table[col].map(fmt.format).replace({"-0.0000": "0.0000", "-0.00": "0.00"})
+
+Markdown(table.to_markdown(disable_numparse=True))
 ```
-After examining the results across each fold per scenario, it can be concluded that supplier clusters do not improve delay and shortage forecasts beyond hierarchical pooling. Adding clusters changes CRPS within ±0.3% with no consistent direction when true clusters existed, made forecasts consistently worse when suppliers drifted between clusters (+0.3%, all 4 folds), and hurt new suppliers that joined mid-year. The negative effect of clustering on new suppliers can be seen in the 7% worse performance of Model 2 (Non-Hierarchical Bayes **with** Supplier Clustering) versus Model 1 (Non-Heirarchical Bayes **without** Supplier Clustering) in both scenarios where underlying clusters exist. Partial pooling also added little performance (≤0.25%).
+After examining the results across each fold per scenario, it can be concluded that, in this simulation, supplier clusters do not improve delay and shortage forecasts beyond hierarchical pooling. Adding clusters changes CRPS within ±0.3% with no consistent direction when true clusters existed, made forecasts consistently worse when suppliers drifted between clusters (+0.3%, all 4 folds), and hurt new suppliers that joined mid-year. The negative effect of clustering on new suppliers can be seen in the 7% worse performance of Model 2 (Non-Hierarchical Bayes **with** Supplier Clustering) versus Model 1 (Non-Hierarchical Bayes **without** Supplier Clustering) in both scenarios where underlying clusters exist. Partial pooling also added little performance (≤0.25%).
 
-Another key finding is that the models only beat a naive baseline when supplier behaviour drifts. With stable suppliers and long histories (with or without underlying supplier clusters), replaying each supplier’s past delays was as accurate as any model. Under drift, every model beat it in all 4 folds (about 2% CRPS, growing to 2.4% by the last fold), reduced the baseline’s tendency to under-predict lateness, and improved shortage flagging (precision@10 from 0.375 to 0.41). The gain comes from recent-window features rather than model structure, and the simplest model (model 1) captured nearly all of it at a fraction of the training time of the hierarchical models. Therefore, this will be the model that advances to holdout testing.
+Another key finding is that the models only beat a naive baseline when supplier behaviour drifts. With stable suppliers and long histories (with or without underlying supplier clusters), replaying each supplier’s past delays was as accurate as any model. Under drift, every model beat it in all 4 folds (about 2% CRPS, growing to 2.4% by the last fold), reduced the baseline’s tendency to under-predict lateness, and improved shortage flagging (precision@10 from 0.375 to 0.41). The gain comes from recent-window features rather than model structure, and the simplest model (model 1) captured nearly all of it at a fraction of the training time of the hierarchical models (Observed average training times: Naive - <1 Second, Model 1 - ~100 Seconds). Therefore, this will be the model that advances to holdout testing.
 
 An anomaly of 7 divergences was detected when training fold 2 of model 4 in the `no_clusters` scenario, while every other fit had no divergences detected. 
 
@@ -192,8 +227,8 @@ Markdown(table.to_markdown(index=False, disable_numparse=True,
 As seen from @tbl-feature-sets, the largest gain from the new feature set can be seen in Model 4 under Drift (-0.0014 CRPS), and the best model under drift is Model 3.
 Unfortunately, a decrease of -0.0014 in CRPS is within the noise threshold defined before the models were evaluated, so the largest gain bought by the drift features will be considered noise.
 
-While minor improvements can be seen across several other folds, their signal doesn't presist across multiple folds, so I would consider them as noise. 
-Therefore, **the final models will use the v1 feature set** 
+While minor improvements can be seen across several other folds, their signal doesn't persist across multiple folds, so I would consider them as noise. 
+Therefore, **the final model will use the v1 feature set** 
 
 ### Holdout Results
 Since model 1 captures nearly all accuracy gains from recent-window feature calculation and being much faster to fit, I will be proceeding with holdout testing using this model versus the naive baseline to validate this conditional finding. The results are shown below:
@@ -228,7 +263,7 @@ for old, new in {"-0.0000": "0.0000", "+0.0000": "0.0000", "(-0.0%)": "(0.0%)", 
 Markdown(table.to_markdown(
     index=False, disable_numparse=True, colalign=("left", "left", "right", "right", "right")))
 ```
-The key takeaway from these findings is that only under drift do models consistantly beat naive beyond noise. This is evident under the main  metric defined for this experiment, CRPS, which saw a 1.4% improvement to the Naive model. Other metrics such as Brier and log-loss also support this conclusion, with a 2.6% and 2.7% improvement compared to Naive respectively.
+The key takeaway from these findings is that only under drift do models consistently beat naive beyond noise. This is evident under the main  metric defined for this experiment, CRPS, which saw a 1.4% improvement to the Naive model (as opposed to a 2.4% increase over Naive during cross-validation). Other metrics such as Brier and log-loss also support this conclusion, with a 2.6% and 2.7% improvement compared to Naive respectively.
 Based on this conclusion, my recommendation would be to focus on confirming whether the data supports a drift scenario before allocating more time to model improvements.
 
 ```{python}
@@ -285,8 +320,8 @@ ax.legend(handles=[
 fig.tight_layout()
 plt.show()
 ```
-The plot above(@fig-gap-to-naive) illustrates the the distance between Model 1 and Naive in CRPS per scenario. The grey band represents the noise threshold set before the experiment was ran. Essentially, all points in the band can be considered negligable improvements/regressions between Model 1 and Naive.
-The highlight here is that the Drift scenario is the only one that shows a significant improvement in Model 1 from Naive, and Cluster and No-Cluster scenarios show no improvment from Model 1 and Naive.
+The plot above (@fig-gap-to-naive) illustrates the distance between Model 1 and Naive in CRPS per scenario. The grey band represents the noise threshold set before the experiment was run. Essentially, all points in the band can be considered negligable improvements/regressions between Model 1 and Naive.
+The highlight here is that the Drift scenario is the only one that shows a significant improvement in Model 1 from Naive, and Cluster and No-Cluster scenarios show no improvement from Model 1 and Naive.
 The wider range of values between folds in the Drift scenario can be explained by the built-in variance of supplier cluster drift when the simulated dataset was constructed.
 
 ```{python}
@@ -344,17 +379,27 @@ ax.legend(loc="upper center", bbox_to_anchor=(0.5, 1.14), ncol=3, frameon=False)
 fig.tight_layout()
 plt.show()
 ```
-@fig-metrics-by-scenario highlights the performance gain per scenario, grouped by metric. It can clearly be concluded from this plot that Model 1 out-performs the Naive baseline in every key metric by a significant amount.
+@fig-metrics-by-scenario highlights the performance gain per scenario, grouped by metric. It can clearly be concluded from this plot that Model 1 out-performs the Naive baseline in every key metric under the Drift scenario.
 
 
 ## From model to decision
-The output pipeline will be as follows:
-1. The model will output a distribution of predicted delayed delivery rates for each upcoming delivery in the next 72 hours
-2. All predicted delayed delivery rate will be converted into a probability of being a production constraint within the next 72 hours by the following:
-    1. Coverage for the part will be calculated as Safety Stock / Usage Per Hour
-    2. Predictive draws will be made from the posterior where delay exceeds coverage
-3. The top 10 highest predicted delayed delivery rate and calculated probability of production constraint will be displayed on a PowerBI dashboard in a table format for investigation by analysts, directed by the senior manager
 
+The model's output is turned into a traffic-light risk score for each upcoming delivery and displayed on a Power BI dashboard.
+
+1. **Model output.** For each delivery planned in the next 72 hours, Model 1 produces a predictive distribution of delay in hours. Two summaries are taken from the posterior draws:
+    1. The predicted probability that the delivery is late (the share of draws with a delay above zero).
+    2. The expected delay in hours.
+
+2. **Production impact risk score.** Each delivery's delay risk is combined with the safety buffer for its part to give a red, yellow or green score.
+    1. Coverage in hours is calculated as `safety_inv / usage_per_hour`, which is how long the plant can run on safety stock if the part does not arrive.
+    2. Both measures are split into high and low using thresholds that would be set with the plant's senior managers in practice.
+
+    | | **Low safety (short coverage)** | **High safety (long coverage)** |
+    | :--: | :--: | :--: |
+    | **High delay probability** | Red | Yellow |
+    | **Low delay probability** | Yellow | Green |
+
+3. **Dashboard.** The score, predicted delay probability, expected delay and coverage hours for each delivery are fed into a Power BI dashboard. Deliveries are sorted by colour (red first), then by predicted delay probability. The senior manager directs analysts to investigate the top 10 deliveries in the list.
 
 ## Limitations and next steps
 - The biggest caveat to this project is the use of simulated data in the place of real operational data. Therefore, ensuring fairness in the simulated dataset and trying to mimic, as much as possible, the volume and abnormalities experienced in a real manufacturing environment has been a top priority for this project. This was done by making broad assumptions about delivery metrics (such as on-time rate, delay amount, etc.) and exploring the possibility of supplier cluster structure existing, not existing, or shifting with time, and how this affects model performance. 
@@ -369,3 +414,4 @@ The output pipeline will be as follows:
 2. Incorporate short-time horizon signals to improve model accuracy, such as border wait times, weather, and carrier ETA
 3. Confirm an appropriate delay distribution was chosen to fit a model to
 4. Confirm the impact of this analysis pipeline through logging actions taken, since a prevented shortage can look like a wrong prediction on paper.
+5. Confirm traffic-light risk score thresholds with actual shortages
